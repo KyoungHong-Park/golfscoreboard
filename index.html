@@ -333,6 +333,14 @@
       box-shadow: 0 0 0 3px rgba(5, 150, 105, 0.2);
     }
 
+    .excel-cell-input:disabled,
+    .excel-cell-disabled {
+      background-color: #f1f5f9;
+      border-color: #cbd5e1;
+      color: #64748b;
+      cursor: not-allowed;
+    }
+
     /* Animations */
     @keyframes shake {
       0%, 100% { transform: translateX(0); }
@@ -1121,6 +1129,7 @@
         // Member Management state machine: 'view' | 'edit' | 'delete'
         memberMode: 'view',
         memberEditDrafts: {},
+        memberEditedIds: new Set(),
         pendingDeleteIds: new Set(),
         memberSearch: '',
         memberSort: { column: 'nickname', direction: 'asc' },
@@ -2024,6 +2033,7 @@
       function resetMemberMode() {
         state.memberMode = 'view';
         state.memberEditDrafts = {};
+        state.memberEditedIds.clear();
         state.pendingDeleteIds.clear();
       }
 
@@ -2047,6 +2057,7 @@
         }
         state.memberMode = 'edit';
         state.pendingDeleteIds.clear();
+        state.memberEditedIds.clear();
         state.memberEditDrafts = {};
         state.members.forEach(m => {
           state.memberEditDrafts[m.id] = { ...m };
@@ -2055,41 +2066,52 @@
       }
 
       async function commitMemberEditMode() {
-        const seen = new Set();
         const updatesList = [];
 
         for (const m of state.members) {
-          const d = state.memberEditDrafts[m.id] || m;
-          const nickname = String(d.nickname || '').trim();
-          const name = String(d.name || '').trim();
-          if (!nickname || !name) {
-            showToast('닉네임과 이름은 비워둘 수 없습니다.', 'error');
-            return;
-          }
-          if (seen.has(nickname)) {
-            showToast(`중복된 닉네임이 있습니다: ${nickname}`, 'error');
-            return;
-          }
-          seen.add(nickname);
+          if (!state.memberEditedIds.has(m.id)) continue;
+          const d = state.memberEditDrafts[m.id];
+          if (!d) continue;
 
-          const updatedObj = {
-            nickname,
-            name,
-            joinDate: String(d.joinDate || '').trim(),
-            fieldHandicap: Number(d.fieldHandicap) || 0,
-            screenHandicap: Number(d.screenHandicap) || 0
-          };
+          const origName = String(m.name || '').trim();
+          const origJoinDate = String(m.joinDate || '').trim();
+          const origFieldHandicap = Number(m.fieldHandicap) || 0;
+          const origScreenHandicap = Number(m.screenHandicap) || 0;
+
+          const name = String(d.name || '').trim();
+          const joinDate = String(d.joinDate || '').trim();
+          const fieldHandicap = Number(d.fieldHandicap) || 0;
+          const screenHandicap = Number(d.screenHandicap) || 0;
 
           const changed =
-            m.nickname !== updatedObj.nickname ||
-            m.name !== updatedObj.name ||
-            m.joinDate !== updatedObj.joinDate ||
-            Number(m.fieldHandicap) !== updatedObj.fieldHandicap ||
-            Number(m.screenHandicap) !== updatedObj.screenHandicap;
+            origName !== name ||
+            origJoinDate !== joinDate ||
+            origFieldHandicap !== fieldHandicap ||
+            origScreenHandicap !== screenHandicap;
 
-          if (changed) {
-            updatesList.push({ id: m.id, data: updatedObj });
+          if (!changed) continue;
+
+          if (origName && !name) {
+            showToast('이름은 비워둘 수 없습니다.', 'error');
+            return;
           }
+
+          updatesList.push({
+            id: m.id,
+            data: {
+              name,
+              joinDate,
+              fieldHandicap,
+              screenHandicap
+            }
+          });
+        }
+
+        if (updatesList.length === 0) {
+          resetMemberMode();
+          renderMemberTable();
+          showToast('변경된 내용이 없습니다.');
+          return;
         }
 
         try {
@@ -2100,7 +2122,7 @@
             await fetchMembers();
           } else {
             const map = new Map(updatesList.map(i => [i.id, i.data]));
-            state.members = state.members.map(m => map.has(m.id) ? { id: m.id, ...map.get(m.id) } : m);
+            state.members = state.members.map(m => map.has(m.id) ? { ...m, ...map.get(m.id) } : m);
             saveLocalFallback();
             sortMembersInMemory();
           }
@@ -2219,7 +2241,7 @@
             </button>
           `;
           bannerEl.className = 'rounded-xl px-4 py-2.5 text-xs font-semibold flex items-center justify-between gap-2 bg-indigo-50 text-indigo-800 border border-indigo-200';
-          bannerEl.innerHTML = '<span>편집 모드입니다. 엑셀 표의 항목을 수정한 뒤 <b>수정완료</b>를 눌러 저장하세요.</span>';
+          bannerEl.innerHTML = '<span>편집 모드입니다. No와 닉네임을 제외한 항목을 수정한 뒤 <b>수정완료</b>를 눌러 저장하세요.</span>';
         } else if (state.memberMode === 'delete') {
           actionsEl.innerHTML = `
             <button id="btnMemberDeleteDone" type="button" class="inline-flex items-center gap-1.5 px-3.5 h-10 rounded-xl bg-rose-600 hover:bg-rose-700 active:scale-95 text-white text-xs font-bold shadow-sm transition">
@@ -2254,8 +2276,8 @@
             const d = state.memberEditDrafts[m.id] || m;
             return `
               <tr>
-                <td class="text-center text-xs font-bold text-slate-400 bg-slate-50">${idx + 1}</td>
-                <td><input type="text" data-edit-id="${escapeHtml(m.id)}" data-edit-field="nickname" value="${escapeHtml(d.nickname)}" class="excel-cell-input font-bold" /></td>
+                <td class="text-center text-xs font-bold text-slate-400 bg-slate-100 select-none cursor-not-allowed">${idx + 1}</td>
+                <td><input type="text" value="${escapeHtml(m.nickname)}" disabled class="excel-cell-input excel-cell-disabled font-bold" /></td>
                 <td><input type="text" data-edit-id="${escapeHtml(m.id)}" data-edit-field="name" value="${escapeHtml(d.name)}" class="excel-cell-input" /></td>
                 <td><input type="date" data-edit-id="${escapeHtml(m.id)}" data-edit-field="joinDate" value="${escapeHtml(d.joinDate)}" class="excel-cell-input" /></td>
                 <td><input type="number" inputmode="numeric" data-edit-id="${escapeHtml(m.id)}" data-edit-field="fieldHandicap" value="${escapeHtml(d.fieldHandicap)}" class="excel-cell-input text-center" /></td>
@@ -2524,7 +2546,7 @@
         });
 
         // Member Excel Inline Edits
-        document.getElementById('memberExcelBody').addEventListener('input', (e) => {
+        const handleMemberCellEdit = (e) => {
           const inp = e.target.closest('[data-edit-id][data-edit-field]');
           if (!inp) return;
           const id = inp.dataset.editId;
@@ -2534,7 +2556,10 @@
             state.memberEditDrafts[id] = orig ? { ...orig } : {};
           }
           state.memberEditDrafts[id][field] = inp.value;
-        });
+          state.memberEditedIds.add(id);
+        };
+        document.getElementById('memberExcelBody').addEventListener('input', handleMemberCellEdit);
+        document.getElementById('memberExcelBody').addEventListener('change', handleMemberCellEdit);
 
         document.getElementById('memberSearchInput').addEventListener('input', (e) => {
           state.memberSearch = e.target.value;
