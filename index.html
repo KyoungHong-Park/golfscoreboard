@@ -1705,12 +1705,43 @@
         document.getElementById('gmParticipantCountBadge').textContent = `${count}명`;
       }
 
+      function extractValidMemberNicknames(rawList) {
+        const validSet = new Set();
+        for (const item of rawList) {
+          const rawNick = String(item || '').split('(')[0].trim();
+          if (!rawNick) continue;
+          const matched = state.members.find(
+            m => m.nickname && String(m.nickname).trim().toLowerCase() === rawNick.toLowerCase()
+          );
+          if (matched) {
+            validSet.add(matched.nickname);
+          }
+        }
+        return Array.from(validSet).sort((a, b) => a.localeCompare(b, 'ko'));
+      }
+
+      function syncGmParticipantsFromGames() {
+        const rawMembers = [];
+        state.gmGames.forEach(g => {
+          if (g.teamMembers && typeof g.teamMembers === 'string') {
+            rawMembers.push(...parseList(g.teamMembers));
+          }
+        });
+        const validNicknames = extractValidMemberNicknames(rawMembers);
+        document.getElementById('gmParticipants').value = validNicknames.join(', ');
+        updateGmParticipantBadge();
+      }
+
       async function loadGameAdminList() {
         const dateStr = document.getElementById('gmGameDate').value;
         try {
+          if (state.useFirebase && state.members.length === 0) {
+            await fetchMembers();
+          }
           state.gmGames = await fetchGamesByDate(dateStr);
           sortGmGamesInMemory();
           renderGmGameList();
+          syncGmParticipantsFromGames();
         } catch (err) {
           console.error(err);
           showToast('경기 목록을 불러오지 못했습니다.', 'error');
@@ -1975,7 +2006,8 @@
       // Participant Selector Popup (Strictly sorted by Nickname!)
       function openParticipantModal() {
         const current = parseList(document.getElementById('gmParticipants').value);
-        state.modalSelectedNicknames = new Set(current);
+        const validCurrent = extractValidMemberNicknames(current);
+        state.modalSelectedNicknames = new Set(validCurrent);
         state.participantSearch = '';
         document.getElementById('participantSearchInput').value = '';
         renderParticipantCheckboxList();
